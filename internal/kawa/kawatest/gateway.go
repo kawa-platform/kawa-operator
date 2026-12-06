@@ -6,8 +6,10 @@
 package kawatest
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -41,6 +43,38 @@ type Gateway struct {
 	writes map[string][]string
 	// managed maps the key of a resource managed by a principal to that principal.
 	managed map[string]string
+	// requests is every authenticated request received, in order.
+	requests []Request
+	// before runs before the handler of a request, keyed by "METHOD path".
+	before map[string]func()
+}
+
+// Request is an authenticated admin API request the gateway received.
+type Request struct {
+	Method string
+	Path   string
+	// Body is the raw request body.
+	Body string
+}
+
+// Requests are the authenticated requests received so far, in order.
+func (g *Gateway) Requests() []Request {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return slices.Clone(g.requests)
+}
+
+// BeforeRequest makes the gateway run fn each time before it handles a request with method and path,
+// e.g. to write a group in the middle of the operator creating a client. fn runs without the
+// gateway's lock held, so it may call the gateway's setters; nil removes it.
+func (g *Gateway) BeforeRequest(method, path string, fn func()) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if fn == nil {
+		delete(g.before, method+" "+path)
+		return
+	}
+	g.before[method+" "+path] = fn
 }
 
 // OperatorPrincipal is the principal whose writes the gateway marks as managing the resource.
@@ -64,6 +98,7 @@ func NewGateway(clients ...string) *Gateway {
 		reject:      map[string]rejection{},
 		writes:      map[string][]string{},
 		managed:     map[string]string{},
+		before:      map[string]func(){},
 	}
 	for i := 0; i+1 < len(clients); i += 2 {
 		g.clients[clients[i]] = clients[i+1]
@@ -254,6 +289,15 @@ func (g *Gateway) authenticated(next http.HandlerFunc) http.HandlerFunc {
 		if principal == "" {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		g.mu.Lock()
+		g.requests = append(g.requests, Request{Method: r.Method, Path: r.URL.Path, Body: string(body)})
+		before := g.before[r.Method+" "+r.URL.Path]
+		g.mu.Unlock()
+		if before != nil {
+			before()
 		}
 		r.Header.Set(principalHeader, principal)
 		next(w, r)
@@ -788,15 +832,14 @@ func (g *Gateway) listAuthClients(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, listing)
 }
 
-// authClientBody is the body of PUT and PATCH /auth/clients/{name}.
+// authClientBody is the body of PUT and PATCH /auth/clients/{name}. Like the gateway, the fake
+// ignores a "groups" field: membership is written only by PUT /rbac/groups/{name}.
 type authClientBody struct {
-	Mechanism *string   `json:"mechanism"`
-	Password  *string   `json:"password"`
-	Groups    *[]string `json:"groups"`
+	Mechanism *string `json:"mechanism"`
+	Password  *string `json:"password"`
 }
 
-// putAuthClient stores the client, which needs a mechanism and a password, and puts it in exactly
-// the given groups, which must exist: none when groups is omitted.
+// putAuthClient stores the client, which needs a mechanism and a password. It never changes a group.
 func (g *Gateway) putAuthClient(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	var body authClientBody
@@ -813,19 +856,12 @@ func (g *Gateway) putAuthClient(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "mechanism and password are required"})
 		return
 	}
-	groups := []string{}
-	if body.Groups != nil {
-		groups = *body.Groups
-	}
-	if !g.setMemberships(w, r, name, groups) {
-		return
-	}
 	g.authClients[name] = AuthClient{Mechanism: *body.Mechanism, Password: *body.Password}
 	g.stamp(r, authClientKey(name))
 	writeJSON(w, http.StatusOK, map[string]string{"username": name, "mechanism": *body.Mechanism})
 }
 
-// patchAuthClient updates the fields given of an existing client; omitted groups keep its groups.
+// patchAuthClient updates the fields given of an existing client. It never changes a group.
 func (g *Gateway) patchAuthClient(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	var body authClientBody
@@ -841,9 +877,6 @@ func (g *Gateway) patchAuthClient(w http.ResponseWriter, r *http.Request) {
 	client, ok := g.authClients[name]
 	if !ok {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "client '" + name + "' not found"})
-		return
-	}
-	if body.Groups != nil && !g.setMemberships(w, r, name, *body.Groups) {
 		return
 	}
 	if body.Mechanism != nil {
@@ -945,36 +978,6 @@ func (g *Gateway) release(key func(string) string, exists func(string) bool) htt
 		delete(g.managed, key(name))
 		w.WriteHeader(http.StatusNoContent)
 	}
-}
-
-// setMemberships puts the client name in exactly groups, which must all exist; otherwise it answers
-// 400 and changes nothing. It answers 409 and changes nothing when that changes a group managed by
-// another principal. g.mu must be held.
-func (g *Gateway) setMemberships(w http.ResponseWriter, r *http.Request, name string, groups []string) bool {
-	for _, group := range groups {
-		if _, ok := g.groups[group]; !ok {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "group '" + group + "' not found"})
-			return false
-		}
-	}
-	var changed []string
-	for groupName, group := range g.groups {
-		if slices.Contains(group.Clients, name) != slices.Contains(groups, groupName) {
-			changed = append(changed, groupKey(groupName))
-		}
-	}
-	if !g.allowChange(w, r, changed...) {
-		return false
-	}
-	for groupName, group := range g.groups {
-		clients := slices.DeleteFunc(slices.Clone(group.Clients), func(client string) bool { return client == name })
-		if slices.Contains(groups, groupName) {
-			clients = append(clients, name)
-		}
-		group.Clients = clients
-		g.groups[groupName] = group
-	}
-	return true
 }
 
 // removeAuthClient deletes the client name and takes it out of every group. g.mu must be held.

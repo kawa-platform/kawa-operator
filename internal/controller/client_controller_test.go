@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"encoding/json"
 	"net/http"
 	"time"
 
@@ -144,15 +145,71 @@ var _ = Describe("Client controller", func() {
 		Expect(alicePassword(gateway)()).To(Equal("s3cret"))
 	})
 
-	It("keeps the groups that list the client, when it creates the client and when it writes it again", func() {
-		// given: a group made before the client
-		gateway := newGateway()
+	It("lists the client in a Group applied before the Client, without a resync", func() {
+		// given
+		gateway := gatewayWithRoles()
+		DeferCleanup(removeAll, &kawav1alpha1.GroupList{})
+		createPasswordSecret(ns, "s3cret")
+		group := producersOfAlice(ns)
+		c := alice(ns)
+
+		// when: the Group first, then the Client
+		Expect(k8sClient.Create(ctx, group)).To(Succeed())
+		Eventually(readyReason(group), eventually, poll).Should(Equal(ReasonSynced))
+		Expect(k8sClient.Create(ctx, c)).To(Succeed())
+		Eventually(readyReason(c), eventually, poll).Should(Equal(ReasonSynced))
+
+		// then: right away, not after the Group is written again
+		Expect(listedGroups(gateway)).To(HaveKeyWithValue("producers", kawa.Group{Clients: []string{"alice"}, Roles: []string{"orders-producer"}}))
+		Expect(gateway.GroupWrites("producers")).To(Equal(1), "the Group was written again")
+	})
+
+	It("lists the client in a Group applied after the Client, without a resync", func() {
+		// given
+		gateway := gatewayWithRoles()
+		DeferCleanup(removeAll, &kawav1alpha1.GroupList{})
+		createPasswordSecret(ns, "s3cret")
+		group := producersOfAlice(ns)
+		c := alice(ns)
+
+		// when: the Client first, then the Group
+		Expect(k8sClient.Create(ctx, c)).To(Succeed())
+		Eventually(readyReason(c), eventually, poll).Should(Equal(ReasonSynced))
+		Expect(k8sClient.Create(ctx, group)).To(Succeed())
+		Eventually(readyReason(group), eventually, poll).Should(Equal(ReasonSynced))
+
+		// then
+		Expect(listedGroups(gateway)).To(HaveKeyWithValue("producers", kawa.Group{Clients: []string{"alice"}, Roles: []string{"orders-producer"}}))
+		Expect(gateway.GroupWrites("producers")).To(Equal(1), "the Group was written again")
+	})
+
+	It("keeps the client in a Group written while the operator creates the client", func() {
+		// given: the Group lands on the gateway after the operator could have read the groups, and
+		// before it writes the client
+		gateway := gatewayWithRoles()
+		createPasswordSecret(ns, "s3cret")
+		gateway.BeforeRequest(http.MethodPut, "/auth/clients/alice", func() {
+			gateway.SetGroup("producers", kawa.Group{Clients: []string{"alice"}, Roles: []string{"orders-producer"}})
+		})
+		c := alice(ns)
+
+		// when
+		Expect(k8sClient.Create(ctx, c)).To(Succeed())
+		Eventually(readyReason(c), eventually, poll).Should(Equal(ReasonSynced))
+
+		// then
+		Expect(producersGroup(gateway)().Clients).To(Equal([]string{"alice"}), "creating the client took it out of the Group")
+	})
+
+	It("sends no group membership when it creates or updates a client", func() {
+		// given: a Group that lists the client, so that there would be a membership to send
+		gateway := gatewayWithRoles()
+		DeferCleanup(removeAll, &kawav1alpha1.GroupList{})
 		gateway.SetGroup("producers", kawa.Group{Clients: []string{"alice"}, Roles: []string{"orders-producer"}})
 		secret := createPasswordSecret(ns, "s3cret")
 		c := alice(ns)
 		Expect(k8sClient.Create(ctx, c)).To(Succeed())
 		Eventually(readyReason(c), eventually, poll).Should(Equal(ReasonSynced))
-		Expect(producersGroup(gateway)().Clients).To(Equal([]string{"alice"}), "creating the client took it out of its group")
 
 		// when
 		secret.Data["password"] = []byte("rotated")
@@ -160,7 +217,38 @@ var _ = Describe("Client controller", func() {
 		Eventually(alicePassword(gateway), eventually, poll).Should(Equal("rotated"))
 
 		// then
-		Expect(producersGroup(gateway)().Clients).To(Equal([]string{"alice"}), "writing the client took it out of its group")
+		writes := append(requestsTo(gateway, http.MethodPut, "/auth/clients/alice"),
+			requestsTo(gateway, http.MethodPatch, "/auth/clients/alice")...)
+		Expect(len(writes)).To(BeNumerically(">=", 2), "the client was not created and updated")
+		for _, write := range writes {
+			var body map[string]any
+			Expect(json.Unmarshal([]byte(write.Body), &body)).To(Succeed())
+			Expect(body).NotTo(HaveKey("groups"), "a client write carried group membership")
+		}
+		Expect(requestsTo(gateway, http.MethodGet, "/rbac/groups")).To(BeEmpty(), "the operator read the groups for a client")
+		Expect(producersGroup(gateway)().Clients).To(Equal([]string{"alice"}), "writing the client changed its group")
+	})
+
+	It("leaves a Group that lists only existing clients as the gateway lists it", func() {
+		// given: the Client exists before the Group is applied
+		gateway := gatewayWithRoles()
+		DeferCleanup(removeAll, &kawav1alpha1.GroupList{})
+		createPasswordSecret(ns, "s3cret")
+		c := alice(ns)
+		Expect(k8sClient.Create(ctx, c)).To(Succeed())
+		Eventually(readyReason(c), eventually, poll).Should(Equal(ReasonSynced))
+
+		// when
+		group := producersOfAlice(ns)
+		Expect(k8sClient.Create(ctx, group)).To(Succeed())
+		Eventually(readyReason(group), eventually, poll).Should(Equal(ReasonSynced))
+
+		// then
+		Expect(listedGroups(gateway)).To(Equal(map[string]kawa.Group{
+			"producers": {Clients: []string{"alice"}, Roles: []string{"orders-producer"}},
+		}))
+		Consistently(producersGroup(gateway), 2*testResyncInterval, poll).Should(
+			Equal(kawa.Group{Clients: []string{"alice"}, Roles: []string{"orders-producer"}}))
 	})
 
 	It("reports a missing Secret, and creates the client once the Secret exists", func() {

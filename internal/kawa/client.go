@@ -431,19 +431,18 @@ func (c *Client) ListAuthClients(ctx context.Context) (map[string]ListedAuthClie
 }
 
 // PutAuthClient creates or replaces the client name (PUT /auth/clients/{name}) with password, and
-// waits until the gateway cluster applied it. The client ends up in exactly groups: the admin API
-// takes it out of every other group.
-func (c *Client) PutAuthClient(ctx context.Context, name string, client AuthClient, password string, groups []string) error {
+// waits until the gateway cluster applied it. It never changes group membership: the Group owns it.
+func (c *Client) PutAuthClient(ctx context.Context, name string, client AuthClient, password string) error {
 	body := struct {
-		Mechanism string   `json:"mechanism"`
-		Password  string   `json:"password"`
-		Groups    []string `json:"groups"`
-	}{client.Mechanism, password, append([]string{}, groups...)}
+		Mechanism string `json:"mechanism"`
+		Password  string `json:"password"`
+	}{client.Mechanism, password}
 	return c.do(ctx, http.MethodPut, "/auth/clients/"+url.PathEscape(name)+"?consistency=applied", body, nil)
 }
 
 // PatchAuthClient sets the mechanism and password of the existing client name (PATCH
-// /auth/clients/{name}), keeping its groups, and waits until the gateway cluster applied it.
+// /auth/clients/{name}), and waits until the gateway cluster applied it. It never changes group
+// membership.
 func (c *Client) PatchAuthClient(ctx context.Context, name string, client AuthClient, password string) error {
 	body := struct {
 		Mechanism string `json:"mechanism"`
