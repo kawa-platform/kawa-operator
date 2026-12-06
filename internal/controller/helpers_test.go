@@ -88,6 +88,28 @@ func studio(gateway *kawatest.Gateway) *kawa.Client {
 	return c
 }
 
+// listedGroups is GET /rbac/groups of gateway, by group name.
+func listedGroups(gateway *kawatest.Gateway) map[string]kawa.Group {
+	listed, err := studio(gateway).ListGroups(ctx)
+	Expect(err).NotTo(HaveOccurred())
+	groups := map[string]kawa.Group{}
+	for name, group := range listed {
+		groups[name] = group.Group
+	}
+	return groups
+}
+
+// requestsTo are the requests with method to path that gateway received.
+func requestsTo(gateway *kawatest.Gateway, method, path string) []kawatest.Request {
+	var matching []kawatest.Request
+	for _, request := range gateway.Requests() {
+		if request.Method == method && request.Path == path {
+			matching = append(matching, request)
+		}
+	}
+	return matching
+}
+
 // managedConflict is a failure unless err is the gateway's 409 for a change to the operator's
 // kind name.
 func managedConflict(err error, kind, name string) {

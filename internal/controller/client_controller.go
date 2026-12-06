@@ -3,7 +3,6 @@ package controller
 import (
 	"context"
 	"fmt"
-	"slices"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -111,35 +110,20 @@ func (r *ClientReconciler) managed() *managed[*kawav1alpha1.Client, desiredClien
 			if exists {
 				err = kc.PatchAuthClient(ctx, c.GatewayName(), desired.client, desired.password)
 			} else {
-				err = createAuthClient(ctx, kc, c.GatewayName(), desired.client, desired.password)
+				err = kc.PutAuthClient(ctx, c.GatewayName(), desired.client, desired.password)
 			}
 			if err == nil {
 				c.Status.PasswordVersion = desired.passwordVersion
 			}
 			return err
 		},
-		// Deleting a client also takes it out of every group that lists it.
+		// Client writes never change group membership: the Group owns it. Deleting a client also takes
+		// it out of every group that lists it.
 		remove: func(ctx context.Context, kc *kawa.Client, name string, _ kawa.ListedAuthClient) error {
 			return kc.DeleteAuthClient(ctx, name)
 		},
 		release: (*kawa.Client).ReleaseAuthClient,
 	}
-}
-
-// createAuthClient creates the client name. It puts the client in the groups that already list it,
-// such as a Group made before the Client: creating a client sets its groups.
-func createAuthClient(ctx context.Context, kc *kawa.Client, name string, desired kawa.AuthClient, password string) error {
-	groups, err := kc.ListGroups(ctx)
-	if err != nil {
-		return err
-	}
-	var memberships []string
-	for groupName, group := range groups {
-		if slices.Contains(group.Clients, name) {
-			memberships = append(memberships, groupName)
-		}
-	}
-	return kc.PutAuthClient(ctx, name, desired, password, memberships)
 }
 
 // password is the Client's password and the version that identifies it (the Secret's

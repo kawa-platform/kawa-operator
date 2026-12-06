@@ -9,7 +9,6 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	kawav1alpha1 "github.com/kawa-platform/kawa-operator/api/v1alpha1"
@@ -112,7 +111,7 @@ var _ = Describe("Group controller", func() {
 		Expect(gateway.GroupWrites("producers")).To(Equal(2), "the marked group was written again on resync")
 	})
 
-	It("lets nobody but the operator change the group it manages, also through a client", func() {
+	It("lets nobody but the operator change the group it manages", func() {
 		// given
 		gateway := gatewayWithRoles()
 		group := producers(ns)
@@ -120,13 +119,11 @@ var _ = Describe("Group controller", func() {
 		Eventually(readyReason(group), eventually, poll).Should(Equal(ReasonSynced))
 		want := producersGroup(gateway)()
 
-		// when: someone edits it in kawa studio, directly and by creating a client in it
-		direct := studio(gateway).PutGroup(ctx, "producers", kawa.Group{})
-		cascade := studio(gateway).PutAuthClient(ctx, "carol", kawa.AuthClient{Mechanism: "SCRAM-SHA-512"}, "pw", []string{"producers"})
+		// when: someone changes its membership in kawa studio, which only the group endpoint can do
+		direct := studio(gateway).PutGroup(ctx, "producers", kawa.Group{Clients: []string{"carol"}, Roles: want.Roles})
 
 		// then
 		managedConflict(direct, "group", "producers")
-		managedConflict(cascade, "group", "producers")
 		Expect(producersGroup(gateway)()).To(Equal(want))
 	})
 
@@ -313,6 +310,13 @@ func producers(ns string) *kawav1alpha1.Group {
 	}
 }
 
+// producersOfAlice is a Group producers in ns that lists only the client alice.
+func producersOfAlice(ns string) *kawav1alpha1.Group {
+	group := producers(ns)
+	group.Spec.Clients = []string{"alice"}
+	return group
+}
+
 // gatewayWithRoles is a fresh gateway that already has the roles the specs' Groups reference, since
 // the gateway refuses a group with a role it does not have.
 func gatewayWithRoles() *kawatest.Gateway {
@@ -329,7 +333,7 @@ func ordersProducer(ns string) *kawav1alpha1.Role {
 		ObjectMeta: metav1.ObjectMeta{Namespace: ns, Name: "orders-producer"},
 		Spec: kawav1alpha1.RoleSpec{
 			ACLs: []kawav1alpha1.ACL{
-				{Resource: kawav1alpha1.Resource{Type: "TOPIC", Pattern: ptr.To("orders")}, Operation: "WRITE", Permission: "ALLOW"},
+				{Resource: kawav1alpha1.Resource{Type: "TOPIC", Pattern: new("orders")}, Operation: "WRITE", Permission: "ALLOW"},
 			},
 		},
 	}
