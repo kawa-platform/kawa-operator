@@ -312,14 +312,14 @@ func (g *Gateway) list(w http.ResponseWriter, _ *http.Request) {
 		listing = append(listing, map[string]any{
 			"type": "virtual", "name": name, "partitions": 0, "replicationFactor": 0,
 			"filter": topic.Filter.View(), "physicalTopic": topic.Topic,
-			"exposePhysicalTopic": topic.ExposePhysicalTopic, "valueFormat": topic.ValueFormat,
+			"valueFormat":     topic.ValueFormat,
 			"transformations": transformationsView(topic.Transformations), "managedBy": g.marker(topicKey(name)),
 		})
 	}
 	for name := range g.physical {
 		listing = append(listing, map[string]any{
 			"type": "physical", "name": name, "partitions": 1, "replicationFactor": 1,
-			"filter": nil, "physicalTopic": nil, "exposePhysicalTopic": nil, "valueFormat": nil, "transformations": nil,
+			"filter": nil, "physicalTopic": nil, "valueFormat": nil, "transformations": nil,
 			"managedBy": nil,
 		})
 	}
@@ -329,17 +329,28 @@ func (g *Gateway) list(w http.ResponseWriter, _ *http.Request) {
 func (g *Gateway) put(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	var body struct {
-		Type                string              `json:"type"`
-		Topic               string              `json:"topic"`
-		Filter              *kawa.Filter        `json:"filter"`
-		ExposePhysicalTopic bool                `json:"exposePhysicalTopic"`
-		ValueFormat         *kawa.PayloadFormat `json:"valueFormat"`
+		Type        string              `json:"type"`
+		Topic       string              `json:"topic"`
+		Filter      *kawa.Filter        `json:"filter"`
+		ValueFormat *kawa.PayloadFormat `json:"valueFormat"`
 		// Transformations are kept raw to be parsed strictly, as the gateway does.
 		Transformations []map[string]json.RawMessage `json:"transformations"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+	raw, err := io.ReadAll(r.Body)
+	if err == nil {
+		err = json.Unmarshal(raw, &body)
+	}
+	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid topic body: " + err.Error()})
 		return
+	}
+	// The gateway no longer has exposePhysicalTopic and refuses a body that carries it.
+	var keys map[string]json.RawMessage
+	if json.Unmarshal(raw, &keys) == nil {
+		if _, ok := keys["exposePhysicalTopic"]; ok {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid topic body: unknown field \"exposePhysicalTopic\""})
+			return
+		}
 	}
 	steps, msg := parseTransformations(body.Transformations)
 	if msg == "" {
@@ -362,7 +373,7 @@ func (g *Gateway) put(w http.ResponseWriter, r *http.Request) {
 		body.Filter.ErrorHeader = kawa.ErrorHeaderOff(body.Filter.ErrorHeader)
 	}
 	g.virtual[name] = kawa.VirtualTopic{
-		Topic: body.Topic, Filter: body.Filter, ExposePhysicalTopic: body.ExposePhysicalTopic,
+		Topic: body.Topic, Filter: body.Filter,
 		ValueFormat: normalizedFormat(body.ValueFormat), Transformations: normalizedTransformations(steps),
 	}
 	g.stamp(r, topicKey(name))

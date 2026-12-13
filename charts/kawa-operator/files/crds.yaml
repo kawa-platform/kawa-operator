@@ -643,11 +643,6 @@ spec:
                 - Delete
                 - Retain
                 type: string
-              exposePhysicalTopic:
-                description: |-
-                  exposePhysicalTopic keeps the physical topic listed next to its virtual name in Metadata
-                  responses instead of hiding it.
-                type: boolean
               filter:
                 description: |-
                   filter is a server-side consume filter: records that do not match are dropped at the

@@ -20,10 +20,9 @@ import (
 // VirtualTopic is a virtual topic as the admin API stores it.
 type VirtualTopic struct {
 	// Topic is the physical topic.
-	Topic               string
-	Filter              *Filter
-	ExposePhysicalTopic bool
-	ValueFormat         *PayloadFormat
+	Topic       string
+	Filter      *Filter
+	ValueFormat *PayloadFormat
 	// Transformations are the value transformation steps, applied in order on fetch.
 	Transformations []Transformation
 }
@@ -110,13 +109,12 @@ func jsonEqual(a, b json.RawMessage) bool {
 // as a display form ({kind, expression}), not the stored config, so it is compared through
 // [Filter.View].
 type ListedVirtualTopic struct {
-	Name                string
-	PhysicalTopic       string
-	Filter              *FilterView
-	ExposePhysicalTopic bool
-	ValueFormat         *PayloadFormat
-	Transformations     []Transformation
-	ManagedBy           *ManagedBy
+	Name            string
+	PhysicalTopic   string
+	Filter          *FilterView
+	ValueFormat     *PayloadFormat
+	Transformations []Transformation
+	ManagedBy       *ManagedBy
 }
 
 // ManagedBy marks a gateway resource as owned by Principal: the gateway refuses changes to it from
@@ -281,14 +279,13 @@ func (c *Client) Manages(m *ManagedBy) bool {
 // ListTopics reads GET /topics.
 func (c *Client) ListTopics(ctx context.Context) (*Topics, error) {
 	var listing []struct {
-		Type                string           `json:"type"`
-		Name                string           `json:"name"`
-		Filter              *FilterView      `json:"filter"`
-		PhysicalTopic       string           `json:"physicalTopic"`
-		ExposePhysicalTopic *bool            `json:"exposePhysicalTopic"`
-		ValueFormat         *PayloadFormat   `json:"valueFormat"`
-		Transformations     []Transformation `json:"transformations"`
-		ManagedBy           *ManagedBy       `json:"managedBy"`
+		Type            string           `json:"type"`
+		Name            string           `json:"name"`
+		Filter          *FilterView      `json:"filter"`
+		PhysicalTopic   string           `json:"physicalTopic"`
+		ValueFormat     *PayloadFormat   `json:"valueFormat"`
+		Transformations []Transformation `json:"transformations"`
+		ManagedBy       *ManagedBy       `json:"managedBy"`
 	}
 	if err := c.do(ctx, http.MethodGet, "/topics", nil, &listing); err != nil {
 		return nil, err
@@ -298,13 +295,12 @@ func (c *Client) ListTopics(ctx context.Context) (*Topics, error) {
 		switch t.Type {
 		case "virtual":
 			topics.Virtual[t.Name] = ListedVirtualTopic{
-				Name:                t.Name,
-				PhysicalTopic:       t.PhysicalTopic,
-				Filter:              t.Filter,
-				ExposePhysicalTopic: t.ExposePhysicalTopic != nil && *t.ExposePhysicalTopic,
-				ValueFormat:         t.ValueFormat,
-				Transformations:     t.Transformations,
-				ManagedBy:           t.ManagedBy,
+				Name:            t.Name,
+				PhysicalTopic:   t.PhysicalTopic,
+				Filter:          t.Filter,
+				ValueFormat:     t.ValueFormat,
+				Transformations: t.Transformations,
+				ManagedBy:       t.ManagedBy,
 			}
 		case "physical":
 			topics.Physical[t.Name] = true
@@ -317,13 +313,12 @@ func (c *Client) ListTopics(ctx context.Context) (*Topics, error) {
 // cluster applied it.
 func (c *Client) PutVirtualTopic(ctx context.Context, name string, topic VirtualTopic) error {
 	body := struct {
-		Type                string           `json:"type"`
-		Topic               string           `json:"topic"`
-		Filter              *Filter          `json:"filter,omitempty"`
-		ExposePhysicalTopic bool             `json:"exposePhysicalTopic"`
-		ValueFormat         *PayloadFormat   `json:"valueFormat,omitempty"`
-		Transformations     []Transformation `json:"transformations,omitempty"`
-	}{"virtual", topic.Topic, topic.Filter, topic.ExposePhysicalTopic, topic.ValueFormat, topic.Transformations}
+		Type            string           `json:"type"`
+		Topic           string           `json:"topic"`
+		Filter          *Filter          `json:"filter,omitempty"`
+		ValueFormat     *PayloadFormat   `json:"valueFormat,omitempty"`
+		Transformations []Transformation `json:"transformations,omitempty"`
+	}{"virtual", topic.Topic, topic.Filter, topic.ValueFormat, topic.Transformations}
 	return c.do(ctx, http.MethodPut, "/topics/"+url.PathEscape(name)+"?consistency=applied", body, nil)
 }
 

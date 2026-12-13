@@ -550,6 +550,45 @@ var _ = Describe("VirtualTopic controller", func() {
 		}, eventually, poll).Should(BeEmpty())
 	})
 
+	It("sends the gateway a virtual topic without exposePhysicalTopic", func() {
+		// given
+		gateway := newGateway()
+		vt := &kawav1alpha1.VirtualTopic{
+			ObjectMeta: v1.ObjectMeta{Namespace: ns, Name: "orders"},
+			Spec:       kawav1alpha1.VirtualTopicSpec{PhysicalTopic: "orders-v2"},
+		}
+
+		// when
+		Expect(k8sClient.Create(ctx, vt)).To(Succeed())
+
+		// then
+		Eventually(readyReason(vt), eventually, poll).Should(Equal(ReasonSynced))
+		puts := requestsTo(gateway, http.MethodPut, "/topics/orders")
+		Expect(puts).NotTo(BeEmpty())
+		for _, put := range puts {
+			Expect(put.Body).NotTo(ContainSubstring("exposePhysicalTopic"))
+		}
+	})
+
+	It("rejects a VirtualTopic with exposePhysicalTopic under strict field validation", func() {
+		// given: unstructured, so that this does not depend on the Go type having the field
+		newlyExposed := &unstructured.Unstructured{Object: map[string]any{
+			"apiVersion": kawav1alpha1.GroupVersion.String(), "kind": "VirtualTopic",
+			"metadata": map[string]any{"namespace": ns, "name": "orders"},
+			"spec": map[string]any{
+				"physicalTopic":       "orders-v2",
+				"exposePhysicalTopic": true,
+			},
+		}}
+
+		// when: strict is what kubectl applies by default
+		err := k8sClient.Create(ctx, newlyExposed, client.FieldValidation("Strict"))
+
+		// then
+		Expect(err).To(HaveOccurred(), "the API server accepted exposePhysicalTopic")
+		Expect(err.Error()).To(ContainSubstring("exposePhysicalTopic"))
+	})
+
 	It("sends a defaultField without value, or with value null, as null", func() {
 		// given: one step leaving value out and one setting it to null, written as unstructured so
 		// that the null reaches the API server
