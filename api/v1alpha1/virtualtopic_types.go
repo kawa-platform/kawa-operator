@@ -32,11 +32,6 @@ type VirtualTopicSpec struct {
 	// +kubebuilder:validation:Pattern=`^[a-zA-Z0-9._-]+$`
 	PhysicalTopic string `json:"physicalTopic"`
 
-	// exposePhysicalTopic keeps the physical topic listed next to its virtual name in Metadata
-	// responses instead of hiding it.
-	// +optional
-	ExposePhysicalTopic bool `json:"exposePhysicalTopic,omitempty"`
-
 	// filter is a server-side consume filter: records that do not match are dropped at the
 	// gateway during Fetch.
 	// +optional

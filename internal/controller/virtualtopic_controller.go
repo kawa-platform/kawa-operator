@@ -87,7 +87,7 @@ func (r *VirtualTopicReconciler) managed() *managed[*kawav1alpha1.VirtualTopic, 
 
 // desiredVirtualTopic is the admin API form of the VirtualTopic's spec.
 func desiredVirtualTopic(vt *kawav1alpha1.VirtualTopic) kawa.VirtualTopic {
-	topic := kawa.VirtualTopic{Topic: vt.Spec.PhysicalTopic, ExposePhysicalTopic: vt.Spec.ExposePhysicalTopic}
+	topic := kawa.VirtualTopic{Topic: vt.Spec.PhysicalTopic}
 	if f := vt.Spec.Filter; f != nil {
 		topic.Filter = &kawa.Filter{
 			Type: string(f.Type), Header: f.Header, Expression: f.Expression, ErrorHeader: kawa.ErrorHeaderOff(f.ErrorHeader),
@@ -130,7 +130,6 @@ func payloadFormat(format *kawav1alpha1.PayloadFormat) *kawa.PayloadFormat {
 // matches is whether the gateway already serves desired as listed.
 func matches(listed kawa.ListedVirtualTopic, desired kawa.VirtualTopic) bool {
 	return listed.PhysicalTopic == desired.Topic &&
-		listed.ExposePhysicalTopic == desired.ExposePhysicalTopic &&
 		reflect.DeepEqual(listed.Filter, desired.Filter.View()) &&
 		reflect.DeepEqual(listed.ValueFormat, desired.ValueFormat) &&
 		kawa.TransformationsEqual(listed.Transformations, desired.Transformations)
