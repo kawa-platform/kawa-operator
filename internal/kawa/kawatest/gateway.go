@@ -328,29 +328,25 @@ func (g *Gateway) list(w http.ResponseWriter, _ *http.Request) {
 
 func (g *Gateway) put(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
+	// The fake refuses unknown properties like the gateway, so the body struct lists every topic
+	// request field and nothing else.
 	var body struct {
-		Type        string              `json:"type"`
-		Topic       string              `json:"topic"`
-		Filter      *kawa.Filter        `json:"filter"`
-		ValueFormat *kawa.PayloadFormat `json:"valueFormat"`
+		Type              string              `json:"type"`
+		Name              string              `json:"name"`
+		Partitions        *int                `json:"partitions"`
+		ReplicationFactor *int16              `json:"replicationFactor"`
+		Configs           map[string]string   `json:"configs"`
+		Topic             string              `json:"topic"`
+		Filter            *kawa.Filter        `json:"filter"`
+		ValueFormat       *kawa.PayloadFormat `json:"valueFormat"`
 		// Transformations are kept raw to be parsed strictly, as the gateway does.
 		Transformations []map[string]json.RawMessage `json:"transformations"`
 	}
-	raw, err := io.ReadAll(r.Body)
-	if err == nil {
-		err = json.Unmarshal(raw, &body)
-	}
-	if err != nil {
+	decoder := json.NewDecoder(r.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid topic body: " + err.Error()})
 		return
-	}
-	// The gateway no longer has exposePhysicalTopic and refuses a body that carries it.
-	var keys map[string]json.RawMessage
-	if json.Unmarshal(raw, &keys) == nil {
-		if _, ok := keys["exposePhysicalTopic"]; ok {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid topic body: unknown field \"exposePhysicalTopic\""})
-			return
-		}
 	}
 	steps, msg := parseTransformations(body.Transformations)
 	if msg == "" {
